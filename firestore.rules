@@ -1,0 +1,153 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection wheelConfigs (ID: {configId} == user uid)
+//    Fields: ownerId (string, immutable, <=128), tickers (list, <=260), capital (number, 1000..100000000),
+//            cashBufferPct (number, 0..80), cspTargetDelta (number, -0.50..-0.01), cspDte (number, 7..180),
+//            ccTargetDelta (number, 0.01..0.50), ccDte (number, 7..180), smaWindow (number, 10..300),
+//            rsiMax (number, 10..90), hvMedMult (number, 0.1..5.0), minCandleScore (number, 0..5),
+//            candleShadowRatio (number, 1.0..4.0), candleMaxBodyRatio (number, 0.1..0.6), candleLookback (number, 1..5),
+//            earningsPadDays (number, 0..30), minOpenInterest (number, 0..10000000),
+//            maxSpreadPct (number, 0.1..100), minDollarVolM (number, 0..100000),
+//            vrpMult (number, 0.5..3.0), alertEnabled (bool), alertEmail (string, <=320),
+//            alertPreOpen (bool), alertPostOpen (bool), alertTradingDaysOnly (bool), updatedAt (string, <=64)
+// 2. Collection wheelPositions (ID: auto-generated {positionId})
+//    Fields: ownerId (string, immutable, <=128), ticker (string, immutable, <=12, ^[A-Z0-9.-]+$),
+//            legType (string, immutable, CSP|CC|SHARES|ROLL), openDate (string, <=20), strike (number, >0),
+//            expiry (string, <=20), contracts (number, 1..1000), netCredit (number, >=0),
+//            creditPerShare (number, >=0), collateral (number, >=0), entryDelta (number, -1..1),
+//            gatesPassed (number, 0..5), status (string, OPEN|CLOSED|ROLLED|ASSIGNED|EXPIRED),
+//            closeDate (string, <=20), closePrice (number, >=0), profit (number), returnPct (number),
+//            holdingDays (number, 0..3650), annualizedRoc (number), aiSummary (string, <=1500),
+//            rationale (string, <=1500), openedAt (string, immutable, <=64)
+//
+// Access Matrix:
+// - wheelConfigs/{configId}: get, list, create, update, delete -> owner only (configId == request.auth.uid && data.ownerId == request.auth.uid)
+// - wheelPositions/{positionId}: get, list, delete -> owner only (resource.data.ownerId == request.auth.uid);
+//                                create -> owner only (request.resource.data.ownerId == request.auth.uid);
+//                                update -> owner only (immutable: ownerId, ticker, legType, openedAt)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidWheelConfig(data) {
+      return data.keys().hasAll([
+          'ownerId', 'tickers', 'capital', 'cashBufferPct', 'cspTargetDelta',
+          'cspDte', 'ccTargetDelta', 'ccDte', 'smaWindow', 'rsiMax',
+          'hvMedMult', 'minCandleScore', 'candleShadowRatio', 'candleMaxBodyRatio',
+          'candleLookback', 'earningsPadDays', 'minOpenInterest',
+          'maxSpreadPct', 'minDollarVolM', 'vrpMult', 'alertEnabled',
+          'alertEmail', 'alertPreOpen', 'alertPostOpen', 'alertTradingDaysOnly', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'tickers', 'capital', 'cashBufferPct', 'cspTargetDelta',
+          'cspDte', 'ccTargetDelta', 'ccDte', 'smaWindow', 'rsiMax',
+          'hvMedMult', 'minCandleScore', 'candleShadowRatio', 'candleMaxBodyRatio',
+          'candleLookback', 'earningsPadDays', 'minOpenInterest',
+          'maxSpreadPct', 'minDollarVolM', 'vrpMult', 'alertEnabled',
+          'alertEmail', 'alertPreOpen', 'alertPostOpen', 'alertTradingDaysOnly', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.tickers is list && data.tickers.size() <= 260
+        && data.capital is number && data.capital >= 1000 && data.capital <= 100000000
+        && data.cashBufferPct is number && data.cashBufferPct >= 0 && data.cashBufferPct <= 80
+        && data.cspTargetDelta is number && data.cspTargetDelta >= -0.50 && data.cspTargetDelta <= -0.01
+        && data.cspDte is number && data.cspDte >= 7 && data.cspDte <= 180
+        && data.ccTargetDelta is number && data.ccTargetDelta >= 0.01 && data.ccTargetDelta <= 0.50
+        && data.ccDte is number && data.ccDte >= 7 && data.ccDte <= 180
+        && data.smaWindow is number && data.smaWindow >= 10 && data.smaWindow <= 300
+        && data.rsiMax is number && data.rsiMax >= 10 && data.rsiMax <= 90
+        && data.hvMedMult is number && data.hvMedMult >= 0.1 && data.hvMedMult <= 5.0
+        && data.minCandleScore is number && data.minCandleScore >= 0 && data.minCandleScore <= 5
+        && data.candleShadowRatio is number && data.candleShadowRatio >= 1.0 && data.candleShadowRatio <= 4.0
+        && data.candleMaxBodyRatio is number && data.candleMaxBodyRatio >= 0.1 && data.candleMaxBodyRatio <= 0.6
+        && data.candleLookback is number && data.candleLookback >= 1 && data.candleLookback <= 5
+        && data.earningsPadDays is number && data.earningsPadDays >= 0 && data.earningsPadDays <= 30
+        && data.minOpenInterest is number && data.minOpenInterest >= 0 && data.minOpenInterest <= 10000000
+        && data.maxSpreadPct is number && data.maxSpreadPct >= 0.1 && data.maxSpreadPct <= 100
+        && data.minDollarVolM is number && data.minDollarVolM >= 0 && data.minDollarVolM <= 100000
+        && data.vrpMult is number && data.vrpMult >= 0.5 && data.vrpMult <= 3.0
+        && data.alertEnabled is bool
+        && data.alertEmail is string && data.alertEmail.size() <= 320
+        && data.alertPreOpen is bool
+        && data.alertPostOpen is bool
+        && data.alertTradingDaysOnly is bool
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidWheelPosition(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ticker', 'legType', 'openDate', 'strike', 'expiry',
+          'contracts', 'netCredit', 'creditPerShare', 'collateral', 'entryDelta',
+          'gatesPassed', 'status', 'closeDate', 'closePrice', 'profit',
+          'returnPct', 'holdingDays', 'annualizedRoc', 'aiSummary', 'rationale', 'openedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ticker', 'legType', 'openDate', 'strike', 'expiry',
+          'contracts', 'netCredit', 'creditPerShare', 'collateral', 'entryDelta',
+          'gatesPassed', 'status', 'closeDate', 'closePrice', 'profit',
+          'returnPct', 'holdingDays', 'annualizedRoc', 'aiSummary', 'rationale', 'openedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 12
+        && data.ticker.matches('^[A-Z0-9.-]+$')
+        && data.legType is string && data.legType.matches('^(CSP|CC|SHARES|ROLL)$')
+        && data.openDate is string && data.openDate.size() <= 20
+        && data.strike is number && data.strike > 0 && data.strike <= 100000
+        && data.expiry is string && data.expiry.size() <= 20
+        && data.contracts is number && data.contracts >= 1 && data.contracts <= 1000
+        && data.netCredit is number && data.netCredit >= 0 && data.netCredit <= 10000000
+        && data.creditPerShare is number && data.creditPerShare >= 0 && data.creditPerShare <= 10000
+        && data.collateral is number && data.collateral >= 0 && data.collateral <= 100000000
+        && data.entryDelta is number && data.entryDelta >= -1.0 && data.entryDelta <= 1.0
+        && data.gatesPassed is number && data.gatesPassed >= 0 && data.gatesPassed <= 5
+        && data.status is string && data.status.matches('^(OPEN|CLOSED|ROLLED|ASSIGNED|EXPIRED)$')
+        && data.closeDate is string && data.closeDate.size() <= 20
+        && data.closePrice is number && data.closePrice >= 0 && data.closePrice <= 10000000
+        && data.profit is number && data.profit >= -10000000 && data.profit <= 10000000
+        && data.returnPct is number && data.returnPct >= -1000 && data.returnPct <= 10000
+        && data.holdingDays is number && data.holdingDays >= 0 && data.holdingDays <= 3650
+        && data.annualizedRoc is number && data.annualizedRoc >= -10000 && data.annualizedRoc <= 100000
+        && data.aiSummary is string && data.aiSummary.size() <= 1500
+        && data.rationale is string && data.rationale.size() <= 1500
+        && data.openedAt is string && data.openedAt.size() > 0 && data.openedAt.size() <= 64;
+    }
+
+    match /wheelConfigs/{configId} {
+      allow get, delete: if isOwner(configId);
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(configId)
+        && request.resource.data.ownerId == configId
+        && isValidWheelConfig(request.resource.data);
+      allow update: if isOwner(configId)
+        && isValidWheelConfig(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId']);
+    }
+
+    match /wheelPositions/{positionId} {
+      allow get, list, delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidWheelPosition(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidWheelPosition(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'ticker', 'legType', 'openedAt']);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

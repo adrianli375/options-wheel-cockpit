@@ -1,0 +1,35 @@
+# Dependencies & build artifacts
+node_modules/
+__pycache__/
+*.pyc
+
+# Environment secrets & local project config (use *.example.json templates)
+.env
+.env.*
+firebase-applet-config.json
+.firebaserc
+*.pem
+*.key
+
+# Trade exports & user uploads (never commit personal trade data)
+*.csv
+*.xlsx
+*.xls
+upload/
+
+# OS & editor files
+*.log
+.DS_Store
+
+# VM home-directory dotfiles (when running inside workspace root)
+.android/
+.bash_logout
+.bashrc
+.cache/
+.config/
+.gemini/
+.gradle/
+.profile
+.ssh/
+.npm/
+.local/

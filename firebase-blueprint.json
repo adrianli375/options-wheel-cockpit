@@ -1,0 +1,78 @@
+{
+  "entities": {
+    "WheelConfig": {
+      "title": "Wheel Screener Configuration",
+      "description": "User's saved watchlist (up to 260 tickers), adjustable Options Wheel parameters, advanced candlestick parameters, and auto-scan alert preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "tickers": { "type": "array", "maxItems": 260 },
+        "capital": { "type": "number" },
+        "cashBufferPct": { "type": "number" },
+        "cspTargetDelta": { "type": "number" },
+        "cspDte": { "type": "number" },
+        "ccTargetDelta": { "type": "number" },
+        "ccDte": { "type": "number" },
+        "smaWindow": { "type": "number" },
+        "rsiMax": { "type": "number" },
+        "hvMedMult": { "type": "number" },
+        "minCandleScore": { "type": "number" },
+        "candleShadowRatio": { "type": "number" },
+        "candleMaxBodyRatio": { "type": "number" },
+        "candleLookback": { "type": "number" },
+        "earningsPadDays": { "type": "number" },
+        "minOpenInterest": { "type": "number" },
+        "maxSpreadPct": { "type": "number" },
+        "minDollarVolM": { "type": "number" },
+        "vrpMult": { "type": "number" },
+        "alertEnabled": { "type": "boolean" },
+        "alertEmail": { "type": "string", "maxLength": 320 },
+        "alertPreOpen": { "type": "boolean" },
+        "alertPostOpen": { "type": "boolean" },
+        "alertTradingDaysOnly": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "tickers", "capital", "cashBufferPct", "updatedAt"]
+    },
+    "WheelPosition": {
+      "title": "Tracked Wheel Trade Journal Entry",
+      "description": "An open or closed Cash-Secured Put, Covered Call, Roll, or Assigned Share trade logged by the user, including P&L, annualized ROC, 5-gate score, and AI-generated 5-signal remark.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ticker": { "type": "string", "maxLength": 12, "pattern": "^[A-Z0-9.-]+$" },
+        "legType": { "type": "string", "pattern": "^(CSP|CC|SHARES|ROLL)$" },
+        "openDate": { "type": "string", "maxLength": 20 },
+        "strike": { "type": "number" },
+        "expiry": { "type": "string", "maxLength": 20 },
+        "contracts": { "type": "number" },
+        "netCredit": { "type": "number" },
+        "creditPerShare": { "type": "number" },
+        "collateral": { "type": "number" },
+        "entryDelta": { "type": "number" },
+        "gatesPassed": { "type": "number" },
+        "status": { "type": "string", "pattern": "^(OPEN|CLOSED|ROLLED|ASSIGNED|EXPIRED)$" },
+        "closeDate": { "type": "string", "maxLength": 20 },
+        "closePrice": { "type": "number" },
+        "profit": { "type": "number" },
+        "returnPct": { "type": "number" },
+        "holdingDays": { "type": "number" },
+        "annualizedRoc": { "type": "number" },
+        "aiSummary": { "type": "string", "maxLength": 1500 },
+        "rationale": { "type": "string", "maxLength": 1500 },
+        "openedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "ticker", "legType", "openDate", "strike", "contracts", "netCredit", "collateral", "status", "openedAt"]
+    }
+  },
+  "firestore": {
+    "/wheelConfigs/{configId}": {
+      "schema": "WheelConfig",
+      "description": "Per-user Wheel Screener settings, advanced candlestick rules, alert preferences, and watchlist (document ID = ownerId)."
+    },
+    "/wheelPositions/{positionId}": {
+      "schema": "WheelPosition",
+      "description": "Per-user Trade Journal (open and closed trades) powering zero-margin collateral tracking and performance analytics."
+    }
+  }
+}

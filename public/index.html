@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wheel Cockpit — Cash-Secured Options Screener</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">W</div>
+      <div>
+        <h1>Wheel Cockpit</h1>
+        <p class="subtitle">Zero-Margin Cash-Secured Put &amp; Covered Call Screener</p>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Primary sections">
+      <button id="tabScreener" class="nav-tab active" data-view="screener">Live Screener</button>
+      <button id="tabJournal" class="nav-tab" data-view="journal">Trade Journal <span id="journalCountBadge" class="tab-badge">0</span></button>
+      <button id="tabMethodology" class="nav-tab" data-view="methodology">Methodology &amp; 5 Gates</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button id="btnCandleGuide" class="btn btn-outline">Candle Guide &amp; Formulas</button>
+      <button id="btnRunScreen" class="btn btn-primary">Run Live Screen</button>
+      <button id="btnSaveSettings" class="btn btn-secondary">Save Settings</button>
+      <div id="authArea" class="auth-area">
+        <button id="btnSignIn" class="btn btn-outline">Sign in with Google</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="statusBanner" class="banner hidden" role="alert"></div>
+
+  <!-- VIEW 1: LIVE SCREENER -->
+  <main id="viewScreener" class="layout">
+    <!-- Left Sidebar: Draggable Slider Controls, Advanced Candle Formulas & Watchlist -->
+    <aside class="panel sidebar">
+      <div class="panel-header">
+        <h2>Strategy Parameters</h2>
+        <button id="btnResetDefaults" class="link-btn">Reset Defaults</button>
+      </div>
+
+      <section class="param-group">
+        <h3>Capital &amp; Zero-Margin Guardrails</h3>
+        <div class="slider-stack">
+          <label class="slider-field">
+            <span class="slider-top"><span>Total Capital</span><strong id="valCapital">$25,000</strong></span>
+            <input type="range" id="pCapital" min="5000" max="200000" step="1000" value="25000" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>Cash Buffer (No Margin)</span><strong id="valCashBufferPct">15%</strong></span>
+            <input type="range" id="pCashBufferPct" min="0" max="50" step="5" value="15" />
+          </label>
+        </div>
+      </section>
+
+      <section class="param-group">
+        <h3>Option Contract Targets</h3>
+        <div class="slider-stack">
+          <label class="slider-field">
+            <span class="slider-top"><span>CSP Target Delta</span><strong id="valCspDelta">-0.28</strong></span>
+            <input type="range" id="pCspDelta" min="-0.40" max="-0.10" step="0.01" value="-0.28" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>CSP Target DTE</span><strong id="valCspDte">35 days</strong></span>
+            <input type="range" id="pCspDte" min="14" max="60" step="1" value="35" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>CC Target Delta</span><strong id="valCcDelta">+0.28</strong></span>
+            <input type="range" id="pCcDelta" min="0.15" max="0.40" step="0.01" value="0.28" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>CC Target DTE</span><strong id="valCcDte">30 days</strong></span>
+            <input type="range" id="pCcDte" min="14" max="45" step="1" value="30" />
+          </label>
+        </div>
+      </section>
+
+      <section class="param-group">
+        <h3>Chart, Volatility &amp; Earnings Gates</h3>
+        <div class="slider-stack">
+          <label class="slider-field">
+            <span class="slider-top"><span>SMA Trend Window</span><strong id="valSmaWindow">200 days</strong></span>
+            <input type="range" id="pSmaWindow" min="50" max="250" step="10" value="200" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>Max RSI(14) Pullback</span><strong id="valRsiMax">50</strong></span>
+            <input type="range" id="pRsiMax" min="25" max="75" step="1" value="50" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>HV / 252d Median Mult</span><strong id="valHvMedMult">0.90x</strong></span>
+            <input type="range" id="pHvMedMult" min="0.60" max="1.30" step="0.05" value="0.90" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>Min Candle Score</span><strong id="valMinCandleScore">+1</strong></span>
+            <input type="range" id="pMinCandleScore" min="0" max="2" step="1" value="1" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>Earnings Blackout Pad</span><strong id="valEarningsPadDays">+2 days</strong></span>
+            <input type="range" id="pEarningsPadDays" min="0" max="10" step="1" value="2" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>VRP / Put Skew Mult</span><strong id="valVrpMult">1.10x</strong></span>
+            <input type="range" id="pVrpMult" min="0.90" max="1.35" step="0.05" value="1.10" />
+          </label>
+        </div>
+      </section>
+
+      <section class="param-group">
+        <details class="advanced-box">
+          <summary>Advanced Candlestick Formula Settings</summary>
+          <div class="slider-stack" style="margin-top:10px;">
+            <label class="slider-field">
+              <span class="slider-top"><span>Shadow / Body Ratio (R)</span><strong id="valShadowRatio">2.0x</strong></span>
+              <input type="range" id="pShadowRatio" min="1.2" max="3.5" step="0.1" value="2.0" />
+            </label>
+            <label class="slider-field">
+              <span class="slider-top"><span>Max Small Body % (B)</span><strong id="valMaxBodyRatio">35%</strong></span>
+              <input type="range" id="pMaxBodyRatio" min="15" max="50" step="5" value="35" />
+            </label>
+            <label class="slider-field">
+              <span class="slider-top"><span>Lookback Sessions</span><strong id="valCandleLookback">1 day</strong></span>
+              <input type="range" id="pCandleLookback" min="1" max="5" step="1" value="1" />
+            </label>
+          </div>
+          <div id="liveFormulaBox" class="formula-box"></div>
+        </details>
+      </section>
+
+      <section class="param-group">
+        <h3>Liquidity &amp; Spread Filters</h3>
+        <div class="slider-stack">
+          <label class="slider-field">
+            <span class="slider-top"><span>Min Open Interest</span><strong id="valMinOI">500</strong></span>
+            <input type="range" id="pMinOI" min="0" max="5000" step="100" value="500" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>Max Spread (% of Mid)</span><strong id="valMaxSpreadPct">5.0%</strong></span>
+            <input type="range" id="pMaxSpreadPct" min="1" max="15" step="0.5" value="5" />
+          </label>
+          <label class="slider-field">
+            <span class="slider-top"><span>Min Underlying $ Vol</span><strong id="valMinDollarVolM">$50M/d</strong></span>
+            <input type="range" id="pMinDollarVolM" min="10" max="500" step="10" value="50" />
+          </label>
+        </div>
+      </section>
+
+      <section class="param-group">
+        <h3>Watchlist Universe (<span id="watchlistCount">0</span>)</h3>
+        <div class="preset-row">
+          <button id="btnPresetSp200" class="btn btn-outline btn-xs" type="button">S&amp;P 200 + QQQ</button>
+          <button id="btnPresetQqq" class="btn btn-outline btn-xs" type="button">QQQ 100</button>
+          <button id="btnPresetCore" class="btn btn-outline btn-xs" type="button">Core 13</button>
+          <button id="btnPresetEtf" class="btn btn-outline btn-xs" type="button">ETFs</button>
+        </div>
+        <div class="ticker-add-row">
+          <input type="text" id="newTickerInput" placeholder="Add ticker (e.g. ANT, NVDA)" maxlength="10" />
+          <button id="btnAddTicker" class="btn btn-secondary btn-sm">Add</button>
+        </div>
+        <div id="tickerChips" class="ticker-chips scrollable-chips"></div>
+      </section>
+    </aside>
+
+    <!-- Main Area -->
+    <section class="content">
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <span class="kpi-label">Total Capital</span>
+          <strong id="kpiCapital">$25,000</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Locked Collateral</span>
+          <strong id="kpiLocked">$0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Deployable (Zero Margin)</span>
+          <strong id="kpiDeployable" class="text-green">$21,250</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Open CSP Signals (5/5)</span>
+          <strong id="kpiSignals">0</strong>
+        </div>
+      </div>
+
+      <!-- Verdict Legend: One Line Per Label -->
+      <div class="panel legend-bar">
+        <div class="legend-list">
+          <div class="legend-row">
+            <span class="pill pill-green legend-pill">OPEN CSP</span>
+            <span>All 5/5 gates passed (Liquidity, Earnings, Chart &amp; Vol, Option Chain, Collateral) — ready to sell a cash-secured put.</span>
+          </div>
+          <div class="legend-row">
+            <span class="pill pill-blue legend-pill">HOLDING (SELL CC)</span>
+            <span>You hold 100 assigned shares of this ticker — manage via Covered Call at or above adjusted cost basis.</span>
+          </div>
+          <div class="legend-row">
+            <span class="pill pill-amber legend-pill">WATCH</span>
+            <span>Uptrend, earnings clearance, liquidity, and cash budget all pass — waiting for a pullback (RSI), vol threshold, or bullish reversal candle.</span>
+          </div>
+          <div class="legend-row">
+            <span class="pill pill-red legend-pill">BLOCKED</span>
+            <span>Disqualified by a hard safety gate: Downtrend (below SMA), Earnings Blackout, Low Liquidity, or Exceeds Zero-Margin Collateral.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Auto-Scan & Email Alerts Card -->
+      <div class="panel alert-panel">
+        <div class="panel-header" style="margin-bottom:10px;">
+          <div>
+            <h2>Market Open Auto-Scan &amp; Email Alerts</h2>
+            <span id="nextScanCountdown" class="muted">Checking US NYSE/Nasdaq trading-day calendar...</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span id="marketDayPill" class="pill pill-neutral">Checking Calendar...</span>
+            <span id="emailProviderPill" class="pill pill-amber">Email Setup Needed</span>
+            <label class="switch-row">
+              <input type="checkbox" id="pAlertEnabled" checked />
+              <span>Enable Auto-Scan</span>
+            </label>
+          </div>
+        </div>
+        <div class="alert-controls">
+          <label class="alert-email-field">
+            <span>Alert Email (defaults to signed-in Google email)</span>
+            <input type="email" id="pAlertEmail" placeholder="you@example.com" maxlength="320" />
+          </label>
+          <div class="alert-schedules">
+            <label class="check-pill"><input type="checkbox" id="pAlertPreOpen" checked /> Pre-Open (9:25 AM ET)</label>
+            <label class="check-pill"><input type="checkbox" id="pAlertPostOpen" checked /> Post-Open (10:25 &amp; 11:25 AM ET)</label>
+            <label class="check-pill"><input type="checkbox" id="pAlertTradingDaysOnly" checked /> US Trading Days Only</label>
+          </div>
+          <div class="alert-actions">
+            <button id="btnSendAlertNow" class="btn btn-secondary btn-sm">Send Alert Digest Now</button>
+            <button id="btnEnableBrowserNotify" class="btn btn-outline btn-sm">Browser Alerts</button>
+          </div>
+        </div>
+        <div id="alertStatusNote" class="muted" style="margin-top:8px;"></div>
+      </div>
+
+      <!-- Live 5-Gate Entry Screener -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Live 5-Gate Entry Screener</h2>
+            <span id="lastScreened" class="muted">Click "Run Live Screen" to evaluate your watchlist.</span>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button id="btnToggleAllDetails" class="btn btn-outline btn-sm">Expand All Breakdowns</button>
+            <span class="pill pill-neutral">Max Leverage: 1.00x (Cash-Secured)</span>
+          </div>
+        </div>
+
+        <!-- Result Filters & Pagination Size (for 250+ stock scans) -->
+        <div class="filter-bar">
+          <input type="text" id="resultSearch" class="filter-input" placeholder="Filter ticker (e.g. NVDA, ANT, VZ)..." />
+          <div class="filter-pills">
+            <button class="filter-btn active" data-filter="ALL">All</button>
+            <button class="filter-btn" data-filter="OPEN CSP">Open CSP (5/5)</button>
+            <button class="filter-btn" data-filter="4PLUS">4+ Gates</button>
+            <button class="filter-btn" data-filter="WATCH">Watch</button>
+            <button class="filter-btn" data-filter="AFFORDABLE">Fits Collateral</button>
+          </div>
+          <label class="page-size-select">
+            <span>Rows / page</span>
+            <select id="screenerPageSize">
+              <option value="10">10</option>
+              <option value="25" selected>25</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </label>
+          <span id="filterSummary" class="muted"></span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="screener-table">
+            <thead>
+              <tr>
+                <th>Ticker</th>
+                <th>Verdict</th>
+                <th>Gates Passed</th>
+                <th>Spot / SMA</th>
+                <th>RSI / HV30</th>
+                <th>Candle (3-Day Visual)</th>
+                <th>Earnings</th>
+                <th>Rec. Put / Liq</th>
+                <th>Collateral / ROC</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="screenerBody">
+              <tr>
+                <td colspan="10" class="empty-cell">Loading live screen...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="screenerPagination" class="pagination-bar hidden">
+          <span id="paginationInfo" class="muted">Showing 0–0 of 0</span>
+          <div class="pagination-controls">
+            <button id="btnPageFirst" class="btn btn-outline btn-xs" type="button">&laquo; First</button>
+            <button id="btnPagePrev" class="btn btn-outline btn-xs" type="button">&lsaquo; Prev</button>
+            <span id="paginationPageLabel" class="page-label">Page 1 of 1</span>
+            <button id="btnPageNext" class="btn btn-outline btn-xs" type="button">Next &rsaquo;</button>
+            <button id="btnPageLast" class="btn btn-outline btn-xs" type="button">Last &raquo;</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Wheel Positions -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Active Wheel Positions</h2>
+            <span class="muted">Tracked positions automatically reduce available collateral to enforce zero-margin sizing.</span>
+          </div>
+        </div>
+        <div id="positionsList" class="positions-list">
+          <p class="muted">No active positions logged yet. Click "Log CSP" on any passing candidate above to track collateral.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- VIEW 2: TRADE JOURNAL (EXCEL TRACKER + AI 5-SIGNAL REMARKS) -->
+  <main id="viewJournal" class="journal-wrap hidden">
+    <div class="kpi-strip journal-kpis">
+      <div class="kpi-card">
+        <span class="kpi-label">Total Realized Profit</span>
+        <strong id="jKpiProfit" class="text-green">$0.00</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Win Rate (Closed)</span>
+        <strong id="jKpiWinRate">—</strong>
+      </div>
+      <div class="kpi-card" title="Average raw return on collateral per closed trade: (Profit / Collateral) × 100%, averaged across closed trades.">
+        <span class="kpi-label">Avg Return / Trade &#9432;</span>
+        <strong id="jKpiAvgRet">—</strong>
+      </div>
+      <div class="kpi-card" title="Average annualized Return on Capital: (Profit / Collateral) × (365 / Holding Days) × 100%, measuring capital velocity.">
+        <span class="kpi-label">Avg Annualized ROC &#9432;</span>
+        <strong id="jKpiAnnRoc">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Avg Holding Days</span>
+        <strong id="jKpiAvgDays">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Open Positions</span>
+        <strong id="jKpiOpenCount">0</strong>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Options Wheel Trade Journal</h2>
+          <span class="muted">Replaces your offline Excel tracker — synced per Google account, auto-calculates Profit, Return %, Holding Days &amp; Annualized ROC, and logs AI 5-signal remarks.</span>
+        </div>
+        <div class="journal-toolbar">
+          <button id="btnNewTrade" class="btn btn-primary btn-sm">+ Log Trade</button>
+          <label class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;cursor:pointer;">
+            Import CSV
+            <input type="file" id="csvImportInput" accept=".csv,text/csv" style="display:none;" />
+          </label>
+          <button id="btnExportCsv" class="btn btn-outline btn-sm">Export Excel CSV</button>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <input type="text" id="journalSearch" class="filter-input" placeholder="Search symbol or remark (e.g. VZ, MRNA)..." />
+        <div class="filter-pills">
+          <button class="j-filter-btn active" data-jfilter="ALL">All Trades</button>
+          <button class="j-filter-btn" data-jfilter="OPEN">Open</button>
+          <button class="j-filter-btn" data-jfilter="CLOSED">Closed / Rolled</button>
+        </div>
+        <span id="journalFilterSummary" class="muted"></span>
+      </div>
+
+      <div class="table-wrap">
+        <table class="screener-table journal-table">
+          <thead>
+            <tr>
+              <th>Open Date</th>
+              <th>Symbol</th>
+              <th>Type</th>
+              <th>Strike</th>
+              <th>Expiry</th>
+              <th>Net Credit</th>
+              <th>Close Date</th>
+              <th>Close Price</th>
+              <th>Profit</th>
+              <th>Return %</th>
+              <th>Days / Ann. ROC</th>
+              <th>&Delta; / Gates</th>
+              <th>AI 5-Signal Summary &amp; Remarks</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="journalBody">
+            <tr>
+              <td colspan="14" class="empty-cell">Sign in with Google to view or log trades in your personal Trade Journal.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- Add / Edit Trade Modal -->
+  <div id="tradeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tradeModalTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div>
+          <h2 id="tradeModalTitle">Log New Trade</h2>
+          <p class="subtitle">Track every Excel column plus Entry Delta, 5-Gate Score, and AI-generated 5-Signal Summary</p>
+        </div>
+        <button id="btnCloseTradeModal" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <form id="tradeForm" class="trade-form">
+        <input type="hidden" id="tfId" value="" />
+        <div class="form-grid-3">
+          <label>Open Date
+            <input type="date" id="tfOpenDate" required />
+          </label>
+          <label>Symbol
+            <input type="text" id="tfTicker" placeholder="e.g. VZ, NVDA" maxlength="12" required />
+          </label>
+          <label>Type
+            <select id="tfLegType">
+              <option value="CSP">Cash-Secured Short Put</option>
+              <option value="CC">Covered Call</option>
+              <option value="ROLL">Roll (Short Put)</option>
+              <option value="SHARES">Assigned Shares</option>
+            </select>
+          </label>
+          <label>Strike Price ($)
+            <input type="number" id="tfStrike" step="0.5" min="0.5" required />
+          </label>
+          <label>Expiration Date
+            <input type="date" id="tfExpiry" />
+          </label>
+          <label>Contracts
+            <input type="number" id="tfContracts" min="1" max="1000" step="1" value="1" required />
+          </label>
+          <label>Net Credit ($ total)
+            <input type="number" id="tfNetCredit" step="0.01" min="0" value="0" required />
+          </label>
+          <label>Entry Delta (&Delta;)
+            <input type="number" id="tfEntryDelta" step="0.01" min="-1" max="1" value="-0.25" />
+          </label>
+          <label>Status
+            <select id="tfStatus">
+              <option value="OPEN">OPEN</option>
+              <option value="CLOSED">CLOSED (Profit/Loss)</option>
+              <option value="ROLLED">ROLLED</option>
+              <option value="EXPIRED">EXPIRED WORTHLESS</option>
+              <option value="ASSIGNED">ASSIGNED</option>
+            </select>
+          </label>
+          <label>Close Date
+            <input type="date" id="tfCloseDate" />
+          </label>
+          <label>Close Price ($ debit)
+            <input type="number" id="tfClosePrice" step="0.01" min="0" value="0" />
+          </label>
+          <label>5-Gate Score (0–5)
+            <input type="number" id="tfGatesPassed" min="0" max="5" step="1" value="0" />
+          </label>
+        </div>
+
+        <div id="tfCalcPreview" class="calc-preview-bar"></div>
+
+        <div class="ai-remark-box">
+          <div class="ai-remark-head">
+            <span><strong>AI 5-Signal Trade Remark</strong> (auto-summarizes Liquidity, Earnings, Chart/Vol, Option Chain &amp; Collateral)</span>
+            <button type="button" id="btnGenAiRemark" class="btn btn-primary btn-xs">Generate AI 5-Signal Remark</button>
+          </div>
+          <textarea id="tfAiSummary" rows="3" maxlength="1500" placeholder="Click 'Generate AI 5-Signal Remark' to pull the live 5-gate evaluation for this ticker..."></textarea>
+        </div>
+
+        <label class="full-field">Personal Reason / Remarks (your own notes, roll context, thesis)
+          <textarea id="tfRationale" rows="2" maxlength="1500" placeholder="e.g. High IV pullback above SMA200, roll over previous position..."></textarea>
+        </label>
+
+        <div class="modal-footer">
+          <button type="button" id="btnCancelTradeModal" class="btn btn-outline">Cancel</button>
+          <button type="submit" id="btnSaveTrade" class="btn btn-primary">Save Trade to Journal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Quick Close Trade Modal -->
+  <div id="closeTradeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="closeTradeTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="closeTradeTitle">Close Position</h2>
+          <p id="closeTradeSubtitle" class="subtitle"></p>
+        </div>
+        <button id="btnCancelCloseModal" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <form id="closeTradeForm" class="trade-form">
+        <input type="hidden" id="cfId" value="" />
+        <div class="form-grid-2">
+          <label>Close Date
+            <input type="date" id="cfCloseDate" required />
+          </label>
+          <label>Close Price ($ debit paid)
+            <input type="number" id="cfClosePrice" step="0.01" min="0" value="0" required />
+          </label>
+          <label>Outcome Status
+            <select id="cfStatus">
+              <option value="CLOSED">CLOSED (Took Profit / Loss)</option>
+              <option value="EXPIRED">EXPIRED WORTHLESS ($0)</option>
+              <option value="ROLLED">ROLLED</option>
+              <option value="ASSIGNED">ASSIGNED (Enter Covered Call)</option>
+            </select>
+          </label>
+        </div>
+        <label class="full-field">Closing Note (optional — appended to Remarks)
+          <input type="text" id="cfNote" maxlength="300" placeholder="e.g. Closed at 50% TP after bounce" />
+        </label>
+        <div id="cfCalcPreview" class="calc-preview-bar"></div>
+        <div class="modal-footer">
+          <button type="button" id="btnCancelCloseBtn" class="btn btn-outline">Cancel</button>
+          <button type="submit" class="btn btn-primary">Confirm Close</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- VIEW 3: METHODOLOGY & 5 GATES PAGE -->
+  <main id="viewMethodology" class="methodology-wrap hidden">
+    <div class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Options Wheel Strategy — Methodology &amp; 5 Screening Gates</h2>
+          <p class="subtitle">Adapted from the open-source <a href="https://github.com/HKUDS/Vibe-Trading" target="_blank" rel="noopener noreferrer" class="ext-link">HKUDS/Vibe-Trading</a> (<a href="https://vibetrading.wiki/home/" target="_blank" rel="noopener noreferrer" class="ext-link">vibetrading.wiki</a>) finance skill framework</p>
+        </div>
+        <button id="btnBackToScreener" class="btn btn-primary btn-sm">Back to Live Screener</button>
+      </div>
+
+      <p class="method-intro">
+        Selling blind OTM puts (e.g., -0.20 to -0.25 delta on random days) relies almost purely on slow Theta decay and exposes capital to sudden earnings gaps or downtrend collapses. This cockpit adapts specific quantitative skills from the <strong>HKUDS Vibe-Trading</strong> skill library into a disciplined <strong>5-Gate Zero-Margin Options Wheel</strong>: enter puts only on liquid, uptrending stocks during controlled pullbacks with elevated volatility and clear earnings calendars—and if assigned, transition seamlessly to Covered Calls instead of realizing asymmetric cash stop-losses.
+      </p>
+
+      <div class="method-grid">
+        <article class="method-card">
+          <div class="method-card-head">
+            <span class="pill pill-green">Gate 1 • Liquidity (Liq)</span>
+            <span class="skill-tag">Skills: valuation-model, dividend-analysis, execution-model</span>
+          </div>
+          <h3>Underlying Quality &amp; Dollar Volume Floor</h3>
+          <p>Filters for institutional-grade large-cap equities (Top 200 S&amp;P 500 + QQQ) and penny-wide ETFs trading above your daily dollar-volume threshold (default $50M/day). Adapted from <code>execution-model</code> (minimizing slippage drag) and <code>valuation-model</code> (only writing puts on businesses you would willingly own at the strike).</p>
+        </article>
+
+        <article class="method-card">
+          <div class="method-card-head">
+            <span class="pill pill-green">Gate 2 • Earnings (Earn)</span>
+            <span class="skill-tag">Skill: earnings-revision</span>
+          </div>
+          <h3>Binary Event Blackout &amp; Post-Earnings Drift</h3>
+          <p>Blocks opening any put whose expiration window crosses an upcoming earnings release (plus your configurable buffer days). Adapted from Vibe-Trading's <code>earnings-revision</code> skill: avoid binary overnight earnings gaps, then write puts on clean post-earnings pullbacks to ride Post-Earnings Announcement Drift (PEAD). ETFs automatically clear this gate.</p>
+        </article>
+
+        <article class="method-card">
+          <div class="method-card-head">
+            <span class="pill pill-green">Gate 3 • Chart &amp; Vol (Chart)</span>
+            <span class="skill-tag">Skills: candlestick, options-advanced</span>
+          </div>
+          <h3>4-Part Entry Trigger: Trend + Pullback + Vol + Candle</h3>
+          <p>Solves the "too slow" bottleneck by aligning Delta rebound and Vega crush alongside Theta decay:</p>
+          <ul>
+            <li><strong>Trend (&gt; SMA200):</strong> Never sell puts into a structural downtrend.</li>
+            <li><strong>Pullback (RSI &le; 50):</strong> Enter on red dips rather than chasing overbought highs.</li>
+            <li><strong>Volatility (&ge; 0.90x 252d Median HV):</strong> Avoid selling options when implied vol is compressed.</li>
+            <li><strong>Candlestick Score (&ge; +1):</strong> Uses Vibe-Trading's 13-pattern <code>candlestick</code> composite scorer (Hammer, Bullish Engulfing, Morning Star, etc.) with configurable shadow/body formula ratios.</li>
+          </ul>
+        </article>
+
+        <article class="method-card">
+          <div class="method-card-head">
+            <span class="pill pill-green">Gate 4 • Option Chain (Chain)</span>
+            <span class="skill-tag">Skills: options-strategy, options-advanced</span>
+          </div>
+          <h3>Contract Selection, Open Interest &amp; Tight Spreads</h3>
+          <p>Targets the 30–45 DTE sweet spot on the non-linear Theta curve (from <code>options-strategy</code>) and verifies live option-chain Open Interest (&ge; 500) and Bid-Ask spread (&le; 5% of mid) so hidden slippage does not erode your edge. Applies a 14-DTE exit discipline to avoid expiry-week Gamma and pin risk (<code>options-advanced</code>).</p>
+        </article>
+
+        <article class="method-card">
+          <div class="method-card-head">
+            <span class="pill pill-green">Gate 5 • Collateral (Cash)</span>
+            <span class="skill-tag">Skills: options-advanced, correlation-regime</span>
+          </div>
+          <h3>Strict Zero-Margin Cash-Secured Sizing</h3>
+          <p>Enforces a hard 100% cash-secured invariant: <code>Strike × 100</code> must fit inside your remaining unencumbered cash while preserving your configurable cash buffer (15%–30% recommended by <code>options-advanced</code>). Total notional exposure never exceeds capital (max leverage 1.00x). In high-correlation market stress (<code>correlation-regime</code> FUSED state), scale collateral deployment down by 50%.</p>
+        </article>
+
+        <article class="method-card">
+          <div class="method-card-head">
+            <span class="pill pill-blue">The Wheel Lifecycle</span>
+            <span class="skill-tag">Skills: options-strategy, shadow-account</span>
+          </div>
+          <h3>Cash-Secured Put &rarr; Assignment &rarr; Covered Call</h3>
+          <p>Instead of locking in a -200% cash stop-loss at the bottom of a dip, assignment transitions cleanly to Leg 2:</p>
+          <ul>
+            <li><strong>Leg 1 (CSP):</strong> Take profit at 50% of max credit (or close profitable trades at 14 DTE).</li>
+            <li><strong>Leg 2 (Covered Call):</strong> If assigned 100 shares at strike <code>K</code>, sell 30 DTE +0.28&Delta; Covered Calls at strikes &ge; your adjusted cost basis (<code>K - premiums collected</code>) until called away.</li>
+            <li><strong>Trading-Day Discipline:</strong> Auto-scans run strictly on NYSE/Nasdaq trading days (skipping weekends and US market holidays).</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </main>
+
+  <!-- Candlestick Pattern Visual Legend & Formula Modal -->
+  <div id="candleModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="candleModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="candleModalTitle">Candlestick Pattern Guide &amp; Formulas</h2>
+          <p class="subtitle">Plain-English guide to the 13 reversal patterns used in the Chart &amp; Vol gate (bullish = +1, bearish = -1)</p>
+        </div>
+        <button id="btnCloseCandleModal" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <div id="candleLegendGrid" class="candle-grid"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/client.js"></script>
+</body>
+</html>

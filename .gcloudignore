@@ -1,0 +1,17 @@
+.git/
+.env
+.env.*
+.next/cache/
+node_modules/.cache/
+.cache/
+.turbo/
+coverage/
+*.map
+*.d.ts
+*.tsbuildinfo
+short_put_poc_backtest.py
+skills/
+upload/
+.gemini/
+.android/
+.gradle/
