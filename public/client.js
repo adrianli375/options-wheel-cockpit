@@ -1058,6 +1058,71 @@ function verdictPillClass(verdict) {
   return 'pill-red';
 }
 
+function formatStrike(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '—';
+  return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2).replace(/0$/, '')}`;
+}
+
+async function verifyLiveChainForRow(item, btnEl) {
+  if (!item || !btnEl) return;
+  const origText = btnEl.textContent;
+  btnEl.disabled = true;
+  btnEl.textContent = 'Checking...';
+  try {
+    const params = readParamsFromUI();
+    const url = `/api/option-chain?ticker=${encodeURIComponent(item.ticker)}&dte=${encodeURIComponent(params.cspDte)}&strike=${encodeURIComponent(item.recStrike)}`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+
+    if (!data.found || !data.liveOpt) {
+      showBanner(`${item.ticker}: ${data.message || 'Live Yahoo option chain unavailable right now.'}`, 'info');
+      btnEl.textContent = 'Unavailable';
+      return;
+    }
+
+    const lo = data.liveOpt;
+    item.liveOpt = lo;
+    item.contractSource = 'LIVE_CHAIN';
+    item.recStrike = lo.strike;
+    item.recExpiry = lo.expiryDate;
+    item.recDte = lo.actualDte;
+    if (lo.mid > 0) item.recCredit = lo.mid * 100;
+    item.collateral = lo.strike * 100;
+    item.annualizedRoc = item.collateral > 0 ? (item.recCredit / item.collateral) * (365 / item.recDte) * 100 : 0;
+    if (lo.strikeStep) {
+      item.strikeStep = lo.strikeStep;
+      item.strikeStepSource = 'live-chain';
+    }
+    item.expiryMeta = {
+      expiryDate: lo.expiryDate,
+      actualDte: lo.actualDte,
+      weekday: lo.weekday || 'Fri',
+      isHolidayAdjusted: lo.weekday === 'Thu',
+      holidayName: lo.weekday === 'Thu' ? 'Friday US Market Holiday' : null,
+      isMonthly: Boolean(lo.isMonthly),
+    };
+
+    // Update Gate 4 (Option Chain) summary & pass status in-place
+    const chainGate = (item.gateChecklist || []).find((g) => g.id === 'Chain');
+    if (chainGate) {
+      const oiOk = lo.oi >= params.minOpenInterest;
+      const spOk = lo.spreadPct <= params.maxSpreadPct;
+      chainGate.pass = oiOk && spOk;
+      chainGate.summary = `${chainGate.pass ? 'Passed' : 'Failed'} — Live Listed ${lo.expiryDate} (${lo.weekday || 'Fri'}) ${formatStrike(lo.strike)}P ($${item.strikeStep} chain step): Bid/Ask $${lo.bid.toFixed(2)}/$${lo.ask.toFixed(2)} (Spread ${lo.spreadPct.toFixed(1)}% vs max ${params.maxSpreadPct}%), OI ${lo.oi.toLocaleString()} (min ${params.minOpenInterest}).`;
+      item.gatesPassed = (item.gateChecklist || []).filter((g) => g.pass).length;
+    }
+
+    showBanner(`${item.ticker}: Verified live ${lo.expiryDate} ${formatStrike(lo.strike)}P (Bid $${lo.bid.toFixed(2)} / Ask $${lo.ask.toFixed(2)}, OI ${lo.oi.toLocaleString()}, $${item.strikeStep} strike step).`, 'success');
+    renderScreenerTable();
+  } catch (err) {
+    showBanner(`Chain lookup failed for ${item.ticker}: ${err instanceof Error ? err.message : err}`, 'error');
+    btnEl.disabled = false;
+    btnEl.textContent = origText;
+  }
+}
+
 function renderGateCardsHtml(item) {
   const cards = (item.gateChecklist || []).map((g) => {
     const subHtml = Array.isArray(g.subChecks)
@@ -1069,6 +1134,18 @@ function renderGateCardsHtml(item) {
         `).join('')}</div>`
       : '';
 
+    let nearbyHtml = '';
+    if (g.id === 'Chain' && item.liveOpt?.nearbyStrikes?.length) {
+      const chips = item.liveOpt.nearbyStrikes.map((ns) => {
+        const isSel = Math.abs(ns.strike - item.recStrike) < 1e-6;
+        return `<span class="strike-chip ${isSel ? 'selected' : ''}" title="Bid $${ns.bid.toFixed(2)} / Ask $${ns.ask.toFixed(2)} • OI ${ns.oi.toLocaleString()}">${formatStrike(ns.strike)}P</span>`;
+      }).join('');
+      nearbyHtml = `
+        <div class="sub-line" style="margin-top:4px;">Listed chain strikes ($${item.strikeStep} step):</div>
+        <div class="nearby-strikes-strip">${chips}</div>
+      `;
+    }
+
     return `
       <div class="gate-card ${g.pass ? 'pass' : 'fail'}">
         <div class="gate-card-head">
@@ -1077,6 +1154,7 @@ function renderGateCardsHtml(item) {
         </div>
         <p>${g.summary}</p>
         ${subHtml}
+        ${nearbyHtml}
       </div>
     `;
   }).join('');
@@ -1144,9 +1222,6 @@ function renderScreenerTable() {
 
     const tr = document.createElement('tr');
     const etfBadge = item.isEtf ? '<span class="sub-line">ETF</span>' : '<span class="sub-line">Equity</span>';
-    const liqText = item.liveOpt
-      ? `OI ${item.liveOpt.oi.toLocaleString()} • Spr ${item.liveOpt.spreadPct.toFixed(1)}%`
-      : 'BS Estimate';
     const earnText = item.isEtf
       ? '<span class="text-green">No Earnings</span>'
       : (item.blockingEarn ? `<span class="text-red">${item.blockingEarn}</span>` : '<span class="text-green">Clear</span>');
@@ -1155,6 +1230,45 @@ function renderScreenerTable() {
       `<span class="gate-dot ${g.pass ? 'pass' : 'fail'}" title="${g.name}: ${g.pass ? 'Passed' : 'Failed'}">${g.id} ${g.pass ? '✓' : '✗'}</span>`
     ).join('');
     const scoreClass = item.gatesPassed === 5 ? 'pill-green' : (item.gatesPassed >= 4 ? 'pill-amber' : 'pill-red');
+
+    // Explicit 4-part Chart Signal checks (fallback safely if server returned legacy shape)
+    const cc = item.chartChecks || {
+      trend: { pass: item.spot > item.sma, smaWindow: Number($('pSmaWindow')?.value || 200) },
+      rsi: { pass: item.rsi14 <= Number($('pRsiMax')?.value || 50), actual: item.rsi14, max: Number($('pRsiMax')?.value || 50) },
+      vol: { pass: item.hv30 >= item.hvMed * Number($('pHvMult')?.value || 0.9), actualPct: item.hv30, floorPct: item.hvMed * Number($('pHvMult')?.value || 0.9) },
+      candle: { pass: item.candleScore >= Number($('pMinCandle')?.value || 1), actual: item.candleScore, min: Number($('pMinCandle')?.value || 1) },
+      failedList: [],
+    };
+    const chartSubStripHtml = `
+      <div class="chart-sub-strip" title="Chart Gate requires ALL 4 sub-checks to pass">
+        <span class="chart-sub-dot ${cc.trend.pass ? 'pass' : 'fail'}" title="Trend: Spot $${item.spot.toFixed(2)} vs SMA${cc.trend.smaWindow} $${item.sma.toFixed(2)}">SMA ${cc.trend.pass ? '✓' : '✗'}</span>
+        <span class="chart-sub-dot ${cc.rsi.pass ? 'pass' : 'fail'}" title="Pullback: RSI ${item.rsi14.toFixed(1)} must be ≤ ${cc.rsi.max}">RSI ${cc.rsi.pass ? '✓' : '✗'}</span>
+        <span class="chart-sub-dot ${cc.vol.pass ? 'pass' : 'fail'}" title="Volatility: HV30 ${item.hv30.toFixed(1)}% must be ≥ ${cc.vol.floorPct.toFixed(1)}%">HV ${cc.vol.pass ? '✓' : '✗'}</span>
+        <span class="chart-sub-dot ${cc.candle.pass ? 'pass' : 'fail'}" title="Candlestick: Score ${item.candleScore >= 0 ? '+' : ''}${item.candleScore} must be ≥ +${cc.candle.min}">Cdl ${cc.candle.pass ? '✓' : '✗'}</span>
+      </div>
+      ${cc.failedList?.length ? `<div class="chart-fail-note">Blocked: ${cc.failedList.join(' • ')}</div>` : ''}
+    `;
+
+    // Inline pass/fail tags for Trend, RSI, HV, Candle
+    const trendTagHtml = `<span class="metric-tag ${cc.trend.pass ? 'pass' : 'fail'}" title="Spot must be above SMA${cc.trend.smaWindow} ($${item.sma.toFixed(2)})">${cc.trend.pass ? '✓' : '✗'} ${cc.trend.pass ? '>' : '<'} SMA${cc.trend.smaWindow} (${item.smaDistPct >= 0 ? '+' : ''}${item.smaDistPct.toFixed(1)}%)</span>`;
+    const rsiTagHtml = `<span class="metric-tag ${cc.rsi.pass ? 'pass' : 'fail'}" title="RSI(14) must be ≤ ${cc.rsi.max}">${cc.rsi.pass ? '✓' : '✗'} RSI ${item.rsi14.toFixed(1)} ${cc.rsi.pass ? '≤' : '>'} ${cc.rsi.max}</span>`;
+    const hvTagHtml = `<span class="metric-tag ${cc.vol.pass ? 'pass' : 'fail'}" title="HV30 must be ≥ ${cc.vol.floorPct.toFixed(1)}% (${cc.vol.mult || 0.9}x median ${item.hvMed.toFixed(1)}%)">${cc.vol.pass ? '✓' : '✗'} HV ${item.hv30.toFixed(1)}% ${cc.vol.pass ? '≥' : '<'} ${cc.vol.floorPct.toFixed(1)}%</span>`;
+    const candleTagHtml = `<span class="metric-tag ${cc.candle.pass ? 'pass' : 'fail'}" title="Candlestick composite score must be ≥ +${cc.candle.min}">${cc.candle.pass ? '✓' : '✗'} ${item.candleScore >= 0 ? '+' : ''}${item.candleScore} ${cc.candle.pass ? '≥' : '<'} +${cc.candle.min}</span>`;
+
+    // Contract Expiry + Weekday + Strike Step + Live/Estimate Badge
+    const expMeta = item.expiryMeta || { weekday: 'Fri', isHolidayAdjusted: false, isMonthly: false };
+    const isLiveChain = Boolean(item.liveOpt);
+    const stepLabel = item.strikeStep ? `$${item.strikeStep} step` : 'OCC step';
+    const holidayBadge = expMeta.isHolidayAdjusted
+      ? `<span class="contract-badge holiday" title="${expMeta.holidayName || 'Friday is a US market holiday — shifted to Thursday'}">Thu (Holiday Adj.)</span>`
+      : '';
+    const contractBadgeHtml = isLiveChain
+      ? `<span class="contract-badge live" title="Real listed contract from Yahoo Finance option chain (${stepLabel})">Live Chain • ${stepLabel}</span>`
+      : `<span class="contract-badge est" title="Black-Scholes estimate snapped to Friday/holiday-Thursday expiry & ${stepLabel}">Est. • ${stepLabel}</span>
+         <button class="btn-inline-link" type="button" data-verify-chain="${item.ticker}">Verify Chain</button>`;
+    const liqText = isLiveChain
+      ? `Cr $${item.recCredit.toFixed(0)} • OI ${item.liveOpt.oi.toLocaleString()} • Spr ${item.liveOpt.spreadPct.toFixed(1)}%`
+      : `Est. Cr $${item.recCredit.toFixed(0)} • Δ ${(item.estDelta ?? -0.28).toFixed(2)}`;
 
     // Inline candlestick SVG: matched pattern diagram OR actual last 3 bars mini-chart
     const primaryPat = (item.candlePatterns || [])[0];
@@ -1171,21 +1285,34 @@ function renderScreenerTable() {
         <div class="gate-score-wrap">
           <span class="pill ${scoreClass}">${item.gatesPassed}/${item.totalGates} Gates</span>
           <div class="gate-dots">${gateDots}</div>
+          ${chartSubStripHtml}
         </div>
       </td>
-      <td>$${item.spot.toFixed(2)}<span class="sub-line">SMA $${item.sma.toFixed(2)} (${item.smaDistPct >= 0 ? '+' : ''}${item.smaDistPct.toFixed(1)}%)</span></td>
-      <td>RSI ${item.rsi14.toFixed(1)}<span class="sub-line">HV ${item.hv30.toFixed(1)}% (med ${item.hvMed.toFixed(1)}%)</span></td>
+      <td>
+        <strong>$${item.spot.toFixed(2)}</strong>
+        <div class="metric-stack">${trendTagHtml}</div>
+      </td>
+      <td>
+        <div class="metric-stack">
+          ${rsiTagHtml}
+          ${hvTagHtml}
+        </div>
+      </td>
       <td>
         <div class="candle-cell">
           <div class="mini-candle-svg" title="${svgTitle}" data-open-guide="1">${inlineSvg}</div>
           <div>
-            <strong>${item.candleScore >= 0 ? '+' : ''}${item.candleScore}</strong>
+            ${candleTagHtml}
             <button class="candle-link sub-line" data-open-guide="1">${item.candlePatterns.slice(0, 2).join(', ') || '3d Bars'} ⓘ</button>
           </div>
         </div>
       </td>
       <td>${earnText}</td>
-      <td><strong>$${item.recStrike.toFixed(1)}P</strong> (${item.recDte}d)<span class="sub-line">Cr $${item.recCredit.toFixed(0)} • ${liqText}</span></td>
+      <td>
+        <strong>${formatStrike(item.recStrike)}P</strong> <span class="muted">· ${item.recExpiry} (${expMeta.weekday}, ${item.recDte}d)</span>
+        <span class="sub-line">${liqText}</span>
+        <div class="contract-meta">${contractBadgeHtml}${holidayBadge}</div>
+      </td>
       <td>$${item.collateral.toLocaleString()}<span class="sub-line">${item.annualizedRoc.toFixed(1)}% ann. ROC</span></td>
       <td style="display:flex; flex-direction:column; gap:5px;">
         ${item.verdict === 'OPEN CSP' ? `<button class="btn btn-primary btn-sm" data-log="${item.ticker}">Log CSP</button>` : ''}
@@ -1202,6 +1329,9 @@ function renderScreenerTable() {
 
     const logBtn = tr.querySelector(`button[data-log="${item.ticker}"]`);
     if (logBtn) logBtn.addEventListener('click', () => logPosition(item));
+
+    const verifyBtn = tr.querySelector(`button[data-verify-chain="${item.ticker}"]`);
+    if (verifyBtn) verifyBtn.addEventListener('click', () => verifyLiveChainForRow(item, verifyBtn));
 
     const toggleBtn = tr.querySelector(`button[data-toggle-row="${item.ticker}"]`);
     toggleBtn.addEventListener('click', () => {

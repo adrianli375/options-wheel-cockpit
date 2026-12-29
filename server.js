@@ -8,6 +8,8 @@ import {
   getEtNow,
   checkUsTradingDay,
   nextUsTradingDay,
+  snapToOptionExpiry,
+  isThirdFridayOfMonth,
 } from './public/market-data.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,9 +20,12 @@ const ETF_SET = new Set(ETF_TICKERS);
 const RISK_FREE_RATE = 0.045;
 const CONTRACT_MULTIPLIER = 100;
 
-// 5-minute in-memory Yahoo OHLCV cache for fast large-universe scans (200+ tickers)
+// 5-minute in-memory Yahoo OHLCV cache & 10-minute option-chain / strike-step cache
 const CHART_CACHE = new Map();
 const CHART_CACHE_TTL_MS = 5 * 60 * 1000;
+const CHAIN_CACHE = new Map();
+const CHAIN_CACHE_TTL_MS = 10 * 60 * 1000;
+const STRIKE_STEP_CACHE = new Map();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -75,7 +80,33 @@ function bsOption(S, K, T, r, sigma, optType) {
   return { price: Math.max(price, 0.01), delta: normCdf(d1) };
 }
 
-function solveStrikeForDelta(S, targetDelta, T, r, sigma, optType) {
+/**
+ * Infers the most realistic option-chain strike increment for a ticker:
+ * 1. Observed live-chain strike increment (cached whenever a live chain is fetched)
+ * 2. OCC Penny-Interval / $1 / $2.50 / $5 / $10 standard price & liquidity tiers
+ */
+function inferOccStrikeStep(ticker, spot, dollarVolM, isEtf) {
+  const cachedStep = STRIKE_STEP_CACHE.get(ticker);
+  if (cachedStep && cachedStep > 0) {
+    return { step: cachedStep, source: 'live-chain' };
+  }
+  const highLiquidity = Boolean(isEtf) || Number(dollarVolM || 0) >= 250;
+  let step;
+  if (highLiquidity) {
+    if (spot < 25) step = 0.5;
+    else if (spot < 200) step = 1.0;
+    else if (spot < 500) step = 2.5;
+    else step = 5.0;
+  } else {
+    if (spot < 50) step = 1.0;
+    else if (spot < 200) step = 2.5;
+    else if (spot < 500) step = 5.0;
+    else step = 10.0;
+  }
+  return { step, source: 'occ-tier' };
+}
+
+function solveStrikeForDelta(S, targetDelta, T, r, sigma, optType, strikeStep = null) {
   let lo = optType === 'put' ? S * 0.55 : S * 0.95;
   let hi = optType === 'put' ? S * 1.05 : S * 1.55;
   for (let i = 0; i < 40; i++) {
@@ -84,8 +115,9 @@ function solveStrikeForDelta(S, targetDelta, T, r, sigma, optType) {
     if (delta > targetDelta) lo = mid;
     else hi = mid;
   }
-  const step = S >= 50 ? 1.0 : 0.5;
-  return Math.round((0.5 * (lo + hi)) / step) * step;
+  const step = strikeStep && strikeStep > 0 ? strikeStep : (S >= 50 ? 1.0 : 0.5);
+  const snapped = Math.max(step, Math.round((0.5 * (lo + hi)) / step) * step);
+  return Number(snapped.toFixed(2));
 }
 
 // --- 13-pattern Candlestick Scorer with Configurable Formula Parameters ---
@@ -209,40 +241,84 @@ async function fetchYahooChart(ticker) {
 
 async function fetchYahooOptionChain(ticker, targetDte, targetStrike) {
   try {
-    const baseUrl = `https://query1.finance.yahoo.com/v7/finance/options/${encodeURIComponent(ticker)}`;
-    const r1 = await fetch(baseUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-    if (!r1.ok) return null;
-    const j1 = await r1.json();
-    const expiries = j1?.optionChain?.result?.[0]?.expirationDates || [];
-    if (!expiries.length) return null;
-
+    const cacheKey = `${ticker}:${Math.round(targetDte)}`;
+    let chainEntry = CHAIN_CACHE.get(cacheKey);
     const nowMs = Date.now();
-    let bestExp = expiries[0];
-    let bestDiff = Infinity;
-    for (const expSec of expiries) {
-      const dte = Math.round((expSec * 1000 - nowMs) / 86400000);
-      const diff = Math.abs(dte - targetDte);
-      if (dte >= 14 && diff < bestDiff) {
-        bestDiff = diff;
-        bestExp = expSec;
+
+    if (!chainEntry || nowMs - chainEntry.ts >= CHAIN_CACHE_TTL_MS) {
+      const baseUrl = `https://query1.finance.yahoo.com/v7/finance/options/${encodeURIComponent(ticker)}`;
+      const r1 = await fetch(baseUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!r1.ok) return null;
+      const j1 = await r1.json();
+      const expiries = j1?.optionChain?.result?.[0]?.expirationDates || [];
+      if (!expiries.length) return null;
+
+      let bestExp = expiries[0];
+      let bestDiff = Infinity;
+      for (const expSec of expiries) {
+        const dte = Math.round((expSec * 1000 - nowMs) / 86400000);
+        const diff = Math.abs(dte - targetDte);
+        if (dte >= 14 && diff < bestDiff) {
+          bestDiff = diff;
+          bestExp = expSec;
+        }
       }
+
+      const r2 = await fetch(`${baseUrl}?date=${bestExp}`, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!r2.ok) return null;
+      const j2 = await r2.json();
+      const puts = j2?.optionChain?.result?.[0]?.options?.[0]?.puts || [];
+      if (!puts.length) return null;
+
+      const sortedPuts = [...puts]
+        .filter((p) => Number(p.strike) > 0)
+        .sort((a, b) => Number(a.strike) - Number(b.strike));
+      if (!sortedPuts.length) return null;
+
+      const availableExpiries = expiries
+        .map((expSec) => {
+          const dte = Math.round((expSec * 1000 - nowMs) / 86400000);
+          return { date: new Date(expSec * 1000).toISOString().slice(0, 10), dte };
+        })
+        .filter((e) => e.dte >= 7)
+        .slice(0, 8);
+
+      chainEntry = { ts: nowMs, bestExp, sortedPuts, availableExpiries };
+      CHAIN_CACHE.set(cacheKey, chainEntry);
     }
 
-    const r2 = await fetch(`${baseUrl}?date=${bestExp}`, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-    if (!r2.ok) return null;
-    const j2 = await r2.json();
-    const puts = j2?.optionChain?.result?.[0]?.options?.[0]?.puts || [];
-    if (!puts.length) return null;
-
-    let closest = puts[0];
+    const { bestExp, sortedPuts, availableExpiries } = chainEntry;
+    let closestIdx = 0;
     let minKDiff = Infinity;
-    for (const p of puts) {
-      const diff = Math.abs((p.strike || 0) - targetStrike);
+    for (let i = 0; i < sortedPuts.length; i++) {
+      const diff = Math.abs(Number(sortedPuts[i].strike) - targetStrike);
       if (diff < minKDiff) {
         minKDiff = diff;
-        closest = p;
+        closestIdx = i;
       }
     }
+    const closest = sortedPuts[closestIdx];
+
+    // Infer the real observed strike increment around the matched strike
+    const localDiffs = [];
+    for (let i = Math.max(1, closestIdx - 2); i <= Math.min(sortedPuts.length - 1, closestIdx + 2); i++) {
+      const d = Number((Number(sortedPuts[i].strike) - Number(sortedPuts[i - 1].strike)).toFixed(2));
+      if (d > 0) localDiffs.push(d);
+    }
+    let observedStep = null;
+    if (localDiffs.length) {
+      observedStep = Math.min(...localDiffs);
+      STRIKE_STEP_CACHE.set(ticker, observedStep);
+    }
+
+    const nearbyStrikes = sortedPuts
+      .slice(Math.max(0, closestIdx - 2), Math.min(sortedPuts.length, closestIdx + 3))
+      .map((p) => ({
+        strike: Number(p.strike),
+        bid: Number(p.bid || 0),
+        ask: Number(p.ask || 0),
+        oi: Number(p.openInterest || 0),
+      }));
 
     const bid = Number(closest.bid || 0);
     const ask = Number(closest.ask || 0);
@@ -252,8 +328,25 @@ async function fetchYahooOptionChain(ticker, targetDte, targetStrike) {
     const iv = Number(closest.impliedVolatility || 0);
     const actualDte = Math.max(1, Math.round((bestExp * 1000 - nowMs) / 86400000));
     const expiryDate = new Date(bestExp * 1000).toISOString().slice(0, 10);
+    const expDow = new Date(expiryDate + 'T00:00:00Z').getUTCDay();
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-    return { strike: Number(closest.strike), expiryDate, actualDte, bid, ask, mid, spreadPct, oi, iv };
+    return {
+      strike: Number(closest.strike),
+      expiryDate,
+      actualDte,
+      weekday: dayNames[expDow] || 'Fri',
+      isMonthly: isThirdFridayOfMonth(expiryDate),
+      strikeStep: observedStep,
+      nearbyStrikes,
+      availableExpiries,
+      bid,
+      ask,
+      mid,
+      spreadPct,
+      oi,
+      iv,
+    };
   } catch {
     return null;
   }
@@ -315,25 +408,47 @@ async function screenTicker(ticker, params, freeCash, maxDeployableLeft, fetchCh
   const candle = evaluateCandlestickWindow(bars, params.candleLookback, params.candleShadowRatio, params.candleMaxBodyRatio);
 
   const dte = Math.max(14, Math.round(params.cspDte));
-  const T = dte / 365;
+  const todayIso = getEtNow().dateIso;
+  const snappedExp = snapToOptionExpiry(todayIso, dte);
+  const T = snappedExp.actualDte / 365;
   const effIv = hv30 * params.vrpMult;
-  const bsStrike = solveStrikeForDelta(spot, params.cspTargetDelta, T, RISK_FREE_RATE, effIv, 'put');
-  const bsRes = bsOption(spot, bsStrike, T, RISK_FREE_RATE, effIv, 'put');
 
   const dollarVolM = avgDollarVol / 1e6;
   const gateLiqPass = dollarVolM >= params.minDollarVolM;
 
-  const todayIso = getEtNow().dateIso;
-  const approxExpiry = addDaysIso(new Date(), dte);
+  const stepInfo = inferOccStrikeStep(ticker, spot, dollarVolM, isEtf);
+  const bsStrike = solveStrikeForDelta(spot, params.cspTargetDelta, T, RISK_FREE_RATE, effIv, 'put', stepInfo.step);
+  const bsRes = bsOption(spot, bsStrike, T, RISK_FREE_RATE, effIv, 'put');
+
+  const approxExpiry = snappedExp.expiryDate;
   const padApproxIso = addDaysIso(new Date(approxExpiry + 'T00:00:00Z'), Math.round(params.earningsPadDays));
   const preBlockingEarn = isEtf ? null : earnDates.find((d) => d >= todayIso && d <= padApproxIso) || null;
 
   const gateChartTrend = spot > sma;
   const gateChartRsi = rsi14 <= params.rsiMax;
-  const gateChartVol = hv30 >= hvMed * params.hvMedMult;
+  const hvFloor = hvMed * params.hvMedMult;
+  const gateChartVol = hv30 >= hvFloor;
   const gateChartCandle = candle.score >= params.minCandleScore;
   const gateChartPass = gateChartTrend && gateChartRsi && gateChartVol && gateChartCandle;
   const gateChartSubPassed = [gateChartTrend, gateChartRsi, gateChartVol, gateChartCandle].filter(Boolean).length;
+
+  const chartFailedList = [
+    !gateChartTrend ? `Trend (< SMA${smaWin})` : null,
+    !gateChartRsi ? `RSI ${rsi14.toFixed(1)} > ${params.rsiMax}` : null,
+    !gateChartVol ? `HV ${(hv30 * 100).toFixed(1)}% < ${(hvFloor * 100).toFixed(1)}%` : null,
+    !gateChartCandle ? `Candle ${candle.score >= 0 ? '+' : ''}${candle.score} < +${params.minCandleScore}` : null,
+  ].filter(Boolean);
+
+  const chartChecks = {
+    passedCount: gateChartSubPassed,
+    totalCount: 4,
+    allPass: gateChartPass,
+    failedList: chartFailedList,
+    trend: { pass: gateChartTrend, smaWindow: smaWin, spot, sma, distPct: smaDistPct },
+    rsi: { pass: gateChartRsi, actual: rsi14, max: params.rsiMax },
+    vol: { pass: gateChartVol, actualPct: hv30 * 100, floorPct: hvFloor * 100, mult: params.hvMedMult },
+    candle: { pass: gateChartCandle, actual: candle.score, min: params.minCandleScore },
+  };
 
   const estCollateral = bsStrike * CONTRACT_MULTIPLIER;
   const preCollateralOk = estCollateral <= freeCash && estCollateral <= maxDeployableLeft;
@@ -343,24 +458,41 @@ async function screenTicker(ticker, params, freeCash, maxDeployableLeft, fetchCh
   const liveOpt = shouldFetchLiveChain ? await fetchYahooOptionChain(ticker, dte, bsStrike) : null;
 
   const recStrike = liveOpt ? liveOpt.strike : bsStrike;
-  const recDte = liveOpt ? liveOpt.actualDte : dte;
+  const recDte = liveOpt ? liveOpt.actualDte : snappedExp.actualDte;
   const recExpiry = liveOpt ? liveOpt.expiryDate : approxExpiry;
   const recCredit = liveOpt && liveOpt.mid > 0 ? liveOpt.mid * CONTRACT_MULTIPLIER : bsRes.price * CONTRACT_MULTIPLIER;
   const collateral = recStrike * CONTRACT_MULTIPLIER;
+  const contractSource = liveOpt ? 'LIVE_CHAIN' : 'ESTIMATE';
+  const strikeStep = liveOpt?.strikeStep || stepInfo.step;
+  const strikeStepSource = liveOpt?.strikeStep ? 'live-chain' : stepInfo.source;
+  const expiryMeta = liveOpt
+    ? {
+        expiryDate: liveOpt.expiryDate,
+        actualDte: liveOpt.actualDte,
+        weekday: liveOpt.weekday,
+        isHolidayAdjusted: liveOpt.weekday === 'Thu',
+        holidayName: liveOpt.weekday === 'Thu' ? 'Friday US Market Holiday' : null,
+        isMonthly: liveOpt.isMonthly,
+      }
+    : snappedExp;
 
   const padExpiryIso = addDaysIso(new Date(recExpiry + 'T00:00:00Z'), Math.round(params.earningsPadDays));
   const blockingEarn = isEtf ? null : earnDates.find((d) => d >= todayIso && d <= padExpiryIso) || null;
   const gateEarnPass = !blockingEarn;
 
+  const expDayNote = expiryMeta.isHolidayAdjusted
+    ? `${recExpiry} (${expiryMeta.weekday} — Friday holiday adjusted)`
+    : `${recExpiry} (${expiryMeta.weekday}${expiryMeta.isMonthly ? ' Monthly' : ' Weekly'})`;
+
   let gateChainPass = true;
   let gateChainSummary = shouldFetchLiveChain
-    ? `BS estimate (live option chain unavailable). Strike $${recStrike.toFixed(1)}P (${recDte}d), est. credit $${recCredit.toFixed(0)}.`
-    : `BS estimate (live chain checked on 4/5+ candidates in bulk scans). Strike $${recStrike.toFixed(1)}P (${recDte}d), est. credit $${recCredit.toFixed(0)}.`;
+    ? `Estimated ${expDayNote} $${recStrike.toFixed(2).replace(/\.00$/, '')}P (${recDte}d, $${strikeStep} OCC step — live option chain unavailable). Est. credit $${recCredit.toFixed(0)}.`
+    : `Estimated ${expDayNote} $${recStrike.toFixed(2).replace(/\.00$/, '')}P (${recDte}d, $${strikeStep} OCC step — click "Verify Chain" to check live listed strikes). Est. credit $${recCredit.toFixed(0)}.`;
   if (liveOpt) {
     const oiOk = liveOpt.oi >= params.minOpenInterest;
     const spOk = liveOpt.spreadPct <= params.maxSpreadPct;
     gateChainPass = oiOk && spOk;
-    gateChainSummary = `Live ${recExpiry} $${recStrike.toFixed(1)}P: Bid/Ask $${liveOpt.bid.toFixed(2)}/$${liveOpt.ask.toFixed(2)} (Spread ${liveOpt.spreadPct.toFixed(1)}% vs max ${params.maxSpreadPct}%), OI ${liveOpt.oi.toLocaleString()} (min ${params.minOpenInterest}).`;
+    gateChainSummary = `Live Listed ${expDayNote} $${recStrike.toFixed(2).replace(/\.00$/, '')}P ($${strikeStep} chain step): Bid/Ask $${liveOpt.bid.toFixed(2)}/$${liveOpt.ask.toFixed(2)} (Spread ${liveOpt.spreadPct.toFixed(1)}% vs max ${params.maxSpreadPct}%), OI ${liveOpt.oi.toLocaleString()} (min ${params.minOpenInterest}).`;
   }
 
   const availBudget = Math.max(0, Math.min(freeCash, maxDeployableLeft));
@@ -394,13 +526,13 @@ async function screenTicker(ticker, params, freeCash, maxDeployableLeft, fetchCh
       pass: gateChartPass,
       subChecks: [
         { label: `Trend (> SMA${smaWin})`, pass: gateChartTrend, detail: `$${spot.toFixed(2)} vs $${sma.toFixed(2)} (${smaDistPct >= 0 ? '+' : ''}${smaDistPct.toFixed(1)}%)` },
-        { label: `Pullback (RSI <= ${params.rsiMax})`, pass: gateChartRsi, detail: `RSI(14) = ${rsi14.toFixed(1)}` },
-        { label: `Vol (>= ${params.hvMedMult}x med)`, pass: gateChartVol, detail: `HV30 ${(hv30 * 100).toFixed(1)}% vs ${(hvMed * params.hvMedMult * 100).toFixed(1)}% threshold` },
+        { label: `Pullback (RSI <= ${params.rsiMax})`, pass: gateChartRsi, detail: `RSI(14) = ${rsi14.toFixed(1)} ${gateChartRsi ? '≤' : '>'} ${params.rsiMax}` },
+        { label: `Vol (>= ${params.hvMedMult}x med)`, pass: gateChartVol, detail: `HV30 ${(hv30 * 100).toFixed(1)}% vs ${(hvFloor * 100).toFixed(1)}% floor` },
         { label: `Candle (>= +${params.minCandleScore})`, pass: gateChartCandle, detail: `Score ${candle.score >= 0 ? '+' : ''}${candle.score} (${candle.patterns.join(', ') || 'No reversal pattern'}) on ${candle.date}; body ${candle.metrics.bodyPct}%, lower wick ${candle.metrics.lowerShadowRatio}x` },
       ],
       summary: gateChartPass
-        ? `Passed all 4 sub-checks — uptrend intact, pulled back, rich volatility, and bullish candle (${candle.patterns.join(', ') || 'composite'}) confirmed.`
-        : `Passed ${gateChartSubPassed}/4 sub-checks — waiting for the missing chart/pullback trigger(s).`,
+        ? `Passed all 4/4 sub-checks — Spot > SMA${smaWin}, RSI ${rsi14.toFixed(1)} ≤ ${params.rsiMax}, HV ${(hv30 * 100).toFixed(1)}% ≥ ${(hvFloor * 100).toFixed(1)}%, and Candle ${candle.score >= 0 ? '+' : ''}${candle.score} ≥ +${params.minCandleScore}.`
+        : `Failed (${gateChartSubPassed}/4 passed) — Missing: ${chartFailedList.join('; ')}.`,
     },
     {
       id: 'Chain',
@@ -415,7 +547,7 @@ async function screenTicker(ticker, params, freeCash, maxDeployableLeft, fetchCh
       skill: 'options-advanced / correlation-regime',
       pass: gateCashPass,
       summary: gateCashPass
-        ? `Passed — Required collateral $${collateral.toLocaleString()} (100 × $${recStrike.toFixed(1)}) fits within your $${Math.round(availBudget).toLocaleString()} zero-margin budget.`
+        ? `Passed — Required collateral $${collateral.toLocaleString()} (100 × $${recStrike.toFixed(2).replace(/\.00$/, '')}) fits within your $${Math.round(availBudget).toLocaleString()} zero-margin budget.`
         : `Failed — Required collateral $${collateral.toLocaleString()} exceeds your $${Math.round(availBudget).toLocaleString()} zero-margin budget (no margin allowed).`,
     },
   ];
@@ -424,7 +556,9 @@ async function screenTicker(ticker, params, freeCash, maxDeployableLeft, fetchCh
   const isOwned = (params.ownedTickers || []).includes(ticker);
 
   let verdict = 'WATCH';
-  let verdictReason = `Passed ${gatesPassed}/5 gates — waiting for remaining chart/pullback trigger(s).`;
+  let verdictReason = chartFailedList.length
+    ? `Passed ${gatesPassed}/5 gates — Chart blocked by: ${chartFailedList.join(', ')}.`
+    : `Passed ${gatesPassed}/5 gates — waiting for remaining trigger(s).`;
   if (isOwned) {
     verdict = 'HOLDING (SELL CC)';
     verdictReason = 'You hold assigned shares — manage via Covered Call above adjusted cost basis.';
@@ -442,7 +576,7 @@ async function screenTicker(ticker, params, freeCash, maxDeployableLeft, fetchCh
     verdictReason = 'Underlying dollar volume, Open Interest, or bid-ask spread missed your liquidity thresholds.';
   } else if (gatesPassed === 5) {
     verdict = 'OPEN CSP';
-    verdictReason = 'All 5/5 gates passed! Ready to sell a cash-secured put at mid-price.';
+    verdictReason = `All 5/5 gates passed! Trend > SMA${smaWin}, RSI ${rsi14.toFixed(1)} ≤ ${params.rsiMax}, HV ${(hv30 * 100).toFixed(1)}% ≥ ${(hvFloor * 100).toFixed(1)}%, Candle +${candle.score}.`;
   }
 
   const annualizedRoc = collateral > 0 ? (recCredit / collateral) * (365 / recDte) * 100 : 0;
@@ -452,7 +586,9 @@ async function screenTicker(ticker, params, freeCash, maxDeployableLeft, fetchCh
     hv30: hv30 * 100, hvMed: hvMed * 100, dollarVolM,
     candleScore: candle.score, candlePatterns: candle.patterns, candleDate: candle.date, candleMetrics: candle.metrics,
     recentBars,
-    blockingEarn, recStrike, recDte, recExpiry,
+    chartChecks,
+    blockingEarn, recStrike, recDte, recExpiry, expiryMeta,
+    contractSource, strikeStep, strikeStepSource,
     estDelta: bsRes.delta, recCredit, collateral, annualizedRoc, liveOpt,
     gatesPassed,
     totalGates: 5,
@@ -563,6 +699,32 @@ const server = http.createServer(async (req, res) => {
       nextTradingDay: tradingStatus.isTradingDay ? et.dateIso : nextUsTradingDay(et.dateIso),
       timestamp: new Date().toISOString(),
     });
+  }
+
+  if (req.method === 'GET' && urlPath === '/api/option-chain') {
+    try {
+      const qs = new URL(req.url, 'http://localhost').searchParams;
+      const ticker = String(qs.get('ticker') || '').trim().toUpperCase();
+      if (!/^[A-Z0-9.-]{1,10}$/.test(ticker)) {
+        return sendJson(res, 400, { error: 'Invalid ticker symbol.' });
+      }
+      const dte = Math.min(90, Math.max(14, Number(qs.get('dte')) || 35));
+      const strike = Math.max(0.5, Number(qs.get('strike')) || 50);
+      const liveOpt = await fetchYahooOptionChain(ticker, dte, strike);
+      if (!liveOpt) {
+        const et = getEtNow();
+        return sendJson(res, 200, {
+          ok: true,
+          found: false,
+          ticker,
+          fallbackExpiry: snapToOptionExpiry(et.dateIso, dte),
+          message: 'Live Yahoo Finance option chain unavailable right now — using Friday/holiday-adjusted OCC estimate.',
+        });
+      }
+      return sendJson(res, 200, { ok: true, found: true, ticker, liveOpt });
+    } catch (err) {
+      return sendJson(res, 500, { error: err instanceof Error ? err.message : 'Option chain lookup failed' });
+    }
   }
 
   if (req.method === 'GET' && urlPath === '/firebase-applet-config.json') {

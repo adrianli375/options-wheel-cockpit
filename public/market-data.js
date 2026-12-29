@@ -160,3 +160,83 @@ export function nextUsTradingDay(fromDateIso) {
   }
   return fromDateIso;
 }
+
+export function isThirdFridayOfMonth(dateIso) {
+  const [y, m] = dateIso.split('-').map(Number);
+  const thirdFri = nthWeekdayOfMonth(y, m, 5, 3);
+  const thirdFriIso = fmtUtcIso(thirdFri);
+  if (dateIso === thirdFriIso) return true;
+  // If 3rd Friday is a US market holiday (e.g. Good Friday), OCC standard monthly expiry shifts to Thursday
+  if (!checkUsTradingDay(thirdFriIso).isTradingDay) {
+    const thuIso = fmtUtcIso(new Date(thirdFri.getTime() - 86400000));
+    if (dateIso === thuIso) return true;
+  }
+  return false;
+}
+
+/**
+ * Snaps a target DTE from `fromDateIso` to the nearest valid US equity option expiration:
+ * - Standard Fridays (weekly or monthly) while enforcing a minimum DTE of 14 days.
+ * - If that Friday is a US market holiday (e.g. Good Friday, July 4th observed, Christmas),
+ *   automatically shifts to the preceding trading day (Thursday) per OCC rules.
+ */
+export function snapToOptionExpiry(fromDateIso, targetDte, minDte = 14) {
+  const [y, m, d] = fromDateIso.split('-').map(Number);
+  const baseMs = Date.UTC(y, m - 1, d);
+  const safeDte = Math.max(minDte, Math.round(Number(targetDte) || 35));
+  const targetMs = baseMs + safeDte * 86400000;
+  const targetDt = new Date(targetMs);
+  const dow = targetDt.getUTCDay(); // 0=Sun..5=Fri..6=Sat
+
+  // Preceding Friday (0..6 days back) and following Friday (0..6 days ahead)
+  const backToFri = (dow - 5 + 7) % 7;
+  const fwdToFri = (5 - dow + 7) % 7;
+  const prevFriMs = targetMs - backToFri * 86400000;
+  const nextFriMs = targetMs + fwdToFri * 86400000;
+
+  const prevDte = Math.round((prevFriMs - baseMs) / 86400000);
+  const nextDte = Math.round((nextFriMs - baseMs) / 86400000);
+
+  let chosenMs;
+  if (prevDte < minDte) {
+    chosenMs = nextFriMs;
+  } else if (Math.abs(prevDte - safeDte) <= Math.abs(nextDte - safeDte)) {
+    chosenMs = prevFriMs;
+  } else {
+    chosenMs = nextFriMs;
+  }
+
+  let expiryIso = fmtUtcIso(new Date(chosenMs));
+  let isHolidayAdjusted = false;
+  let holidayName = null;
+
+  // If Friday is a US market holiday, shift back to Thursday (previous trading day)
+  const friStatus = checkUsTradingDay(expiryIso);
+  if (!friStatus.isTradingDay) {
+    isHolidayAdjusted = true;
+    holidayName = friStatus.reason;
+    let shiftMs = chosenMs;
+    for (let i = 0; i < 4; i++) {
+      shiftMs -= 86400000;
+      const candIso = fmtUtcIso(new Date(shiftMs));
+      if (checkUsTradingDay(candIso).isTradingDay) {
+        expiryIso = candIso;
+        chosenMs = shiftMs;
+        break;
+      }
+    }
+  }
+
+  const actualDte = Math.max(1, Math.round((chosenMs - baseMs) / 86400000));
+  const finalDow = new Date(chosenMs).getUTCDay();
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return {
+    expiryDate: expiryIso,
+    actualDte,
+    weekday: dayNames[finalDow] || 'Fri',
+    isHolidayAdjusted,
+    holidayName,
+    isMonthly: isThirdFridayOfMonth(expiryIso),
+  };
+}
+
