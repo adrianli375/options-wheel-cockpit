@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import {
   ETF_TICKERS,
   SP200_QQQ_TICKERS,
+  MS_PER_DAY,
   getEtNow,
   checkUsTradingDay,
   nextUsTradingDay,
@@ -200,7 +201,7 @@ function evaluateCandlestickWindow(bars, lookback, shadowRatio, maxBodyRatio) {
 }
 
 function addDaysIso(dateObj, days) {
-  return new Date(dateObj.getTime() + days * 86400000).toISOString().slice(0, 10);
+  return new Date(dateObj.getTime() + days * MS_PER_DAY).toISOString().slice(0, 10);
 }
 
 async function fetchYahooChart(ticker) {
@@ -256,7 +257,7 @@ async function fetchYahooOptionChain(ticker, targetDte, targetStrike) {
       let bestExp = expiries[0];
       let bestDiff = Infinity;
       for (const expSec of expiries) {
-        const dte = Math.round((expSec * 1000 - nowMs) / 86400000);
+        const dte = Math.round((expSec * 1000 - nowMs) / MS_PER_DAY);
         const diff = Math.abs(dte - targetDte);
         if (dte >= 14 && diff < bestDiff) {
           bestDiff = diff;
@@ -277,7 +278,7 @@ async function fetchYahooOptionChain(ticker, targetDte, targetStrike) {
 
       const availableExpiries = expiries
         .map((expSec) => {
-          const dte = Math.round((expSec * 1000 - nowMs) / 86400000);
+          const dte = Math.round((expSec * 1000 - nowMs) / MS_PER_DAY);
           return { date: new Date(expSec * 1000).toISOString().slice(0, 10), dte };
         })
         .filter((e) => e.dte >= 7)
@@ -326,7 +327,7 @@ async function fetchYahooOptionChain(ticker, targetDte, targetStrike) {
     const spreadPct = mid > 0 && ask >= bid ? ((ask - bid) / mid) * 100 : 100;
     const oi = Number(closest.openInterest || 0);
     const iv = Number(closest.impliedVolatility || 0);
-    const actualDte = Math.max(1, Math.round((bestExp * 1000 - nowMs) / 86400000));
+    const actualDte = Math.max(1, Math.round((bestExp * 1000 - nowMs) / MS_PER_DAY));
     const expiryDate = new Date(bestExp * 1000).toISOString().slice(0, 10);
     const expDow = new Date(expiryDate + 'T00:00:00Z').getUTCDay();
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

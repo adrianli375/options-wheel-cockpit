@@ -18,6 +18,7 @@ import {
   ETF_TICKERS,
   QQQ_TICKERS,
   SP200_QQQ_TICKERS,
+  MS_PER_DAY,
   getEtNow,
   checkUsTradingDay,
   nextUsTradingDay,
@@ -574,7 +575,7 @@ const LEG_TYPE_LABELS = {
 function daysDiff(d1, d2) {
   if (!d1 || !d2) return 0;
   const ms = new Date(`${d2}T00:00:00Z`).getTime() - new Date(`${d1}T00:00:00Z`).getTime();
-  return Number.isFinite(ms) ? Math.max(0, Math.round(ms / 86400000)) : 0;
+  return Number.isFinite(ms) ? Math.max(0, Math.round(ms / MS_PER_DAY)) : 0;
 }
 
 function normalizeDateInput(raw) {
