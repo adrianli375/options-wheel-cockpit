@@ -1,0 +1,94 @@
+name: CI / CD (Wheel Cockpit)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax check JavaScript modules
+        run: |
+          node --check server.js
+          node --check public/client.js
+          node --check public/market-data.js
+
+      - name: Run option expiry & market calendar unit tests
+        run: |
+          node -e "
+          import('./public/market-data.js').then(({ MS_PER_DAY, snapToOptionExpiry, checkUsTradingDay }) => {
+            if (MS_PER_DAY !== 24 * 60 * 60 * 1000) throw new Error('Invalid MS_PER_DAY');
+            const normal = snapToOptionExpiry('2026-12-28', 35);
+            if (normal.weekday !== 'Fri') throw new Error('Expected Friday expiry');
+            const goodFri = snapToOptionExpiry('2027-02-19', 35);
+            if (goodFri.expiryDate !== '2027-03-25' || !goodFri.isHolidayAdjusted) {
+              throw new Error('Expected Good Friday 2027-03-26 to shift to Thu 2027-03-25');
+            }
+            const july4 = snapToOptionExpiry('2026-06-01', 33);
+            if (july4.expiryDate !== '2026-07-02' || !july4.isHolidayAdjusted) {
+              throw new Error('Expected observed Independence Day 2026-07-03 to shift to Thu 2026-07-02');
+            }
+            if (checkUsTradingDay('2026-12-25').isTradingDay) throw new Error('Christmas must not be a trading day');
+            console.log('All unit tests passed.');
+          });
+          "
+
+      - name: Secret & personal data hygiene check
+        run: |
+          if [ -f "firebase-applet-config.json" ] || [ -f ".firebaserc" ] || [ -f ".env" ]; then
+            echo "ERROR: Local config or .env file must not be committed!"
+            exit 1
+          fi
+          echo "Hygiene check passed."
+
+  deploy:
+    name: Deploy to Cloud Run
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Keyless WIF)
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy wheel-cockpit to Cloud Run (us-east1)
+        env:
+          CLOUDSDK_CORE_INTERACTIVE_UX_STYLE: OFF
+        run: |
+          gcloud run deploy wheel-cockpit \
+            --project="${{ secrets.GCP_PROJECT_ID }}" \
+            --source=. \
+            --region=us-east1 \
+            --allow-unauthenticated \
+            --set-secrets="RESEND_API_KEY=resend-api-key:latest,FIREBASE_APPLET_CONFIG_JSON=firebase-applet-config:latest" \
+            --set-env-vars="DEFAULT_ALERT_EMAIL=${{ secrets.DEFAULT_ALERT_EMAIL }},GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }},FIRESTORE_DB_ID=wheel-cockpit-db,SCHEDULER_SA_EMAIL=${{ secrets.SCHEDULER_SA_EMAIL }}" \
+            --labels="managed-by=github-actions" \
+            --quiet

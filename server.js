@@ -734,6 +734,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       return fs.createReadStream(cfgPath).pipe(res);
     }
+    if (process.env.FIREBASE_APPLET_CONFIG_JSON) {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(process.env.FIREBASE_APPLET_CONFIG_JSON);
+    }
     return sendJson(res, 404, { error: 'Firebase config not yet provisioned' });
   }
 
