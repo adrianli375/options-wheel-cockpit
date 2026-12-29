@@ -284,12 +284,12 @@
               <tr>
                 <th>Ticker</th>
                 <th>Verdict</th>
-                <th>Gates Passed</th>
-                <th>Spot / SMA</th>
-                <th>RSI / HV30</th>
+                <th>Gates &amp; Chart Checks</th>
+                <th>Spot / Trend</th>
+                <th>RSI &amp; HV30 (vs Rule)</th>
                 <th>Candle (3-Day Visual)</th>
                 <th>Earnings</th>
-                <th>Rec. Put / Liq</th>
+                <th>Rec. Put / Expiry</th>
                 <th>Collateral / ROC</th>
                 <th>Action</th>
               </tr>
@@ -592,8 +592,8 @@
             <span class="pill pill-green">Gate 4 • Option Chain (Chain)</span>
             <span class="skill-tag">Skills: options-strategy, options-advanced</span>
           </div>
-          <h3>Contract Selection, Open Interest &amp; Tight Spreads</h3>
-          <p>Targets the 30–45 DTE sweet spot on the non-linear Theta curve (from <code>options-strategy</code>) and verifies live option-chain Open Interest (&ge; 500) and Bid-Ask spread (&le; 5% of mid) so hidden slippage does not erode your edge. Applies a 14-DTE exit discipline to avoid expiry-week Gamma and pin risk (<code>options-advanced</code>).</p>
+          <h3>Contract Selection, Real Expiries &amp; Strike Increments</h3>
+          <p>Targets the 30–45 DTE sweet spot on the non-linear Theta curve (<code>options-strategy</code>) and verifies live option-chain Open Interest (&ge; 500) and Bid-Ask spread (&le; 5% of mid). Expiries always snap to valid US option expiration <strong>Fridays</strong> (automatically shifting to <strong>Thursday</strong> if Friday is a US market holiday). Strike prices match real listed option-chain strikes when available, or snap to OCC price/liquidity strike tiers ($0.50 / $1 / $2.50 / $5 / $10) with an on-demand <em>Verify Chain</em> check for any ticker.</p>
         </article>
 
         <article class="method-card">

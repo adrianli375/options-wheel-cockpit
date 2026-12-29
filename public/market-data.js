@@ -96,6 +96,8 @@ function fmtUtcIso(dt) {
   return dt.toISOString().slice(0, 10);
 }
 
+export const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
 export function getUsMarketHolidays(year) {
   const holidays = new Map();
   // Fixed holidays (observed)
@@ -107,7 +109,7 @@ export function getUsMarketHolidays(year) {
   }
   holidays.set(fmtUtcIso(nthWeekdayOfMonth(year, 1, 1, 3)), 'Martin Luther King Jr. Day');
   holidays.set(fmtUtcIso(nthWeekdayOfMonth(year, 2, 1, 3)), "Presidents' Day");
-  const goodFriday = new Date(easterSunday(year).getTime() - 2 * 86400000);
+  const goodFriday = new Date(easterSunday(year).getTime() - 2 * MS_PER_DAY);
   holidays.set(fmtUtcIso(goodFriday), 'Good Friday');
   holidays.set(fmtUtcIso(lastWeekdayOfMonth(year, 5, 1)), 'Memorial Day');
   holidays.set(fmtUtcIso(observedFixedHoliday(year, 6, 19)), 'Juneteenth National Independence Day');
@@ -154,9 +156,89 @@ export function nextUsTradingDay(fromDateIso) {
   const [y, m, d] = fromDateIso.split('-').map(Number);
   let cur = new Date(Date.UTC(y, m - 1, d));
   for (let i = 1; i <= 10; i++) {
-    cur = new Date(cur.getTime() + 86400000);
+    cur = new Date(cur.getTime() + MS_PER_DAY);
     const iso = fmtUtcIso(cur);
     if (checkUsTradingDay(iso).isTradingDay) return iso;
   }
   return fromDateIso;
 }
+
+export function isThirdFridayOfMonth(dateIso) {
+  const [y, m] = dateIso.split('-').map(Number);
+  const thirdFri = nthWeekdayOfMonth(y, m, 5, 3);
+  const thirdFriIso = fmtUtcIso(thirdFri);
+  if (dateIso === thirdFriIso) return true;
+  // If 3rd Friday is a US market holiday (e.g. Good Friday), OCC standard monthly expiry shifts to Thursday
+  if (!checkUsTradingDay(thirdFriIso).isTradingDay) {
+    const thuIso = fmtUtcIso(new Date(thirdFri.getTime() - MS_PER_DAY));
+    if (dateIso === thuIso) return true;
+  }
+  return false;
+}
+
+/**
+ * Snaps a target DTE from `fromDateIso` to the nearest valid US equity option expiration:
+ * - Standard Fridays (weekly or monthly) while enforcing a minimum DTE of 14 days.
+ * - If that Friday is a US market holiday (e.g. Good Friday, July 4th observed, Christmas),
+ *   automatically shifts to the preceding trading day (Thursday) per OCC rules.
+ */
+export function snapToOptionExpiry(fromDateIso, targetDte, minDte = 14) {
+  const [y, m, d] = fromDateIso.split('-').map(Number);
+  const baseMs = Date.UTC(y, m - 1, d);
+  const safeDte = Math.max(minDte, Math.round(Number(targetDte) || 35));
+  const targetMs = baseMs + safeDte * MS_PER_DAY;
+  const targetDt = new Date(targetMs);
+  const dow = targetDt.getUTCDay(); // 0=Sun..5=Fri..6=Sat
+
+  // Preceding Friday (0..6 days back) and following Friday (0..6 days ahead)
+  const backToFri = (dow - 5 + 7) % 7;
+  const fwdToFri = (5 - dow + 7) % 7;
+  const prevFriMs = targetMs - backToFri * MS_PER_DAY;
+  const nextFriMs = targetMs + fwdToFri * MS_PER_DAY;
+
+  const prevDte = Math.round((prevFriMs - baseMs) / MS_PER_DAY);
+  const nextDte = Math.round((nextFriMs - baseMs) / MS_PER_DAY);
+
+  let chosenMs;
+  if (prevDte < minDte) {
+    chosenMs = nextFriMs;
+  } else if (Math.abs(prevDte - safeDte) <= Math.abs(nextDte - safeDte)) {
+    chosenMs = prevFriMs;
+  } else {
+    chosenMs = nextFriMs;
+  }
+
+  let expiryIso = fmtUtcIso(new Date(chosenMs));
+  let isHolidayAdjusted = false;
+  let holidayName = null;
+
+  // If Friday is a US market holiday, shift back to Thursday (previous trading day)
+  const friStatus = checkUsTradingDay(expiryIso);
+  if (!friStatus.isTradingDay) {
+    isHolidayAdjusted = true;
+    holidayName = friStatus.reason;
+    let shiftMs = chosenMs;
+    for (let i = 0; i < 4; i++) {
+      shiftMs -= MS_PER_DAY;
+      const candIso = fmtUtcIso(new Date(shiftMs));
+      if (checkUsTradingDay(candIso).isTradingDay) {
+        expiryIso = candIso;
+        chosenMs = shiftMs;
+        break;
+      }
+    }
+  }
+
+  const actualDte = Math.max(1, Math.round((chosenMs - baseMs) / MS_PER_DAY));
+  const finalDow = new Date(chosenMs).getUTCDay();
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return {
+    expiryDate: expiryIso,
+    actualDte,
+    weekday: dayNames[finalDow] || 'Fri',
+    isHolidayAdjusted,
+    holidayName,
+    isMonthly: isThirdFridayOfMonth(expiryIso),
+  };
+}
+
